@@ -166,27 +166,21 @@ index 4d4e291..2fcb735 100644
 +    }
  }
 diff --git a/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt b/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
-index 5288e97..889652d 100644
+index 5288e97..cc5a4be 100644
 --- a/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
 +++ b/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
-@@ -87,6 +87,17 @@ object InputModeSwitcher {
+@@ -86,6 +86,11 @@ object InputModeSwitcher {
+     const val USER_KEYCODE_PASTE = -22
      const val USER_KEYCODE_MOVE_START = -23
      const val USER_KEYCODE_MOVE_END = -24
- 
-+    // PC 修饰键行（仅在键盘设置里打开后出现在英文键盘）
-+    const val USER_KEYCODE_MOD_CTRL = -25
-+    const val USER_KEYCODE_MOD_ALT = -26
-+    const val USER_KEYCODE_ESC = -27
-+    const val USER_KEYCODE_TAB = -28
 +    /** PC 修饰键：Ctrl / Alt / Esc / Tab */
 +    const val USER_KEYCODE_CTRL = -25
 +    const val USER_KEYCODE_ALT = -26
 +    const val USER_KEYCODE_ESC = -27
 +    const val USER_KEYCODE_TAB = -28
-+
+ 
  
      /**
-      * Bits used to indicate soft keyboard layout. If none bit is set, the
 diff --git a/src/main/java/com/yuyan/imemodule/manager/ModifierLatch.kt b/src/main/java/com/yuyan/imemodule/manager/ModifierLatch.kt
 new file mode 100644
 index 0000000..7beac2f
@@ -258,15 +252,13 @@ index 0000000..7beac2f
 +    }
 +}
 diff --git a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
-index bee964f..aa56946 100644
+index bee964f..a943b15 100644
 --- a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
 +++ b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
-@@ -152,6 +152,11 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
+@@ -152,6 +152,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
  
          val abcNumberLine = switch(R.string.engish_full_keyboard, "keyboard_abc_number_line_enable", false)
  
-+        val pcModifierRow = switch(R.string.pc_modifier_row, "keyboard_pc_modifier_row_enable", false)
-+
 +        /** 英文键盘顶部加一排 Ctrl/Alt/Esc/Tab/方向键，给终端类 App 用 */
 +        val pcModifierRow = switch(R.string.pc_modifier_row, "pc_modifier_row_enable", false)
 +
@@ -274,7 +266,7 @@ index bee964f..aa56946 100644
  
          val keyboardDoubleInputKey = switch(R.string.keyboard_double_input_key, "keyboard_double_input_pinyin_enable", true)
 diff --git a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
-index 23e1747..16b4cd3 100644
+index 23e1747..0612622 100644
 --- a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
 +++ b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
 @@ -10,6 +10,7 @@ import com.yuyan.imemodule.entity.keyboard.ToggleState
@@ -308,11 +300,11 @@ index 23e1747..16b4cd3 100644
                  rows.add(keyBeans)
              }
          }
-+        if (modifierRowAdded) normalizeRowHeights(rows)
++        if (modifierRowAdded) normalizeRowHeights(rows, numberLine)
          val numberLineSkb = when(skbStyleMode){
              SkbStyleMode.Yuyan -> numberLine
              SkbStyleMode.Samsung -> numberLine
-@@ -307,6 +314,33 @@ class KeyboardLoaderUtil private constructor() {
+@@ -307,6 +314,34 @@ class KeyboardLoaderUtil private constructor() {
          return softKeyboard
      }
  
@@ -337,9 +329,10 @@ index 23e1747..16b4cd3 100644
 +        else -> ""
 +    }
 +
-+    /** 多一行时把行高均分，保证总高度仍是 1 */
-+    private fun normalizeRowHeights(rows: List<List<SoftKey>>) {
-+        val height = 1f / rows.size
++    /** 多一行时把行高均分。开启数字行时 getSoftKeyboard 按 1.2 归一，这里跟着对齐，避免底部留空 */
++    private fun normalizeRowHeights(rows: List<List<SoftKey>>, numberLine: Boolean) {
++        val total = if (numberLine) 1.2f else 1f
++        val height = total / rows.size
 +        rows.forEach { row -> row.forEach { it.heightF = height } }
 +    }
 +
