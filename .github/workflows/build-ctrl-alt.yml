@@ -10,6 +10,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     # app/build.gradle 的 release signingConfig 在无 keystore 时会对 null 调 file() 直接崩，
     # 所以 CI 里现生成一个测试用 keystore，debug 包用它签名。
     env:
@@ -57,3 +59,15 @@ jobs:
           name: yuyan-ctrl-alt
           path: app/build/outputs/apk/offline/debug/*.apk
           if-no-files-found: error
+
+      # 产物走 release 资产，方便从国内用 ghfast 代理下载
+      - name: Publish test APK as release
+        if: github.ref == 'refs/heads/ctrl-alt-keys'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ctrl-alt-test --yes || true
+          gh release create ctrl-alt-test \
+            app/build/outputs/apk/offline/debug/*.apk \
+            --title "ctrl-alt test" \
+            --notes "PC modifier keys row test build"
