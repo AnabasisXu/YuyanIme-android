@@ -537,7 +537,7 @@ index 0000000..73b9f14
 +        items.filter { included.contains(it) }.distinct()
 +}
 diff --git a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
-index bee964f..99c387a 100644
+index bee964f..c4c8dd4 100644
 --- a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
 +++ b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
 @@ -10,6 +10,7 @@ import com.yuyan.imemodule.R
@@ -548,7 +548,7 @@ index bee964f..99c387a 100644
  import com.yuyan.imemodule.prefs.behavior.ClipboardLayoutMode
  import com.yuyan.imemodule.prefs.behavior.DoublePinyinSchemaMode
  import com.yuyan.imemodule.prefs.behavior.FullDisplayCenterMode
-@@ -152,6 +153,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
+@@ -152,6 +153,14 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
  
          val abcNumberLine = switch(R.string.engish_full_keyboard, "keyboard_abc_number_line_enable", false)
  
@@ -556,7 +556,9 @@ index bee964f..99c387a 100644
 +        val pcModifierRow = switch(R.string.pc_modifier_row, "pc_modifier_row_enable", false)
 +
 +        /** 修饰键行的键序，空串表示整行不显示 */
-+        val pcRowKeys = string("pc_row_keys", PcRowOrder.format(PcRowOrder.default))
++        val pcRowKeys = ManagedPreference.PString(
++            sharedPreferences, "pc_row_keys", PcRowOrder.format(PcRowOrder.default)
++        ).apply { register() }
 +
          val lx17WithLeftPrefix = switch(R.string.lx17_with_left_prefix, "lx17_with_left_prefix_enable", true)
  
