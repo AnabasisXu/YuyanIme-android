@@ -11,7 +11,7 @@ index e3877aa..5a57413 100644
  
  tasks.register('makeaar', Copy) {
 diff --git a/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt b/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
-index 6c1bf46..75bdc75 100644
+index 6c1bf46..bacebe4 100644
 --- a/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
 +++ b/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
 @@ -6,6 +6,7 @@ import android.content.res.Configuration
@@ -58,7 +58,7 @@ index 6c1bf46..75bdc75 100644
          else if(sKey.isUniStrKey){
              if (!DictDecoder.isAssociate && !DictDecoder.isCandidatesEmpty) chooseAndUpdate()
              sKey.label.takeIf(String::isNotEmpty)?.let {
-@@ -333,7 +340,36 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
+@@ -333,7 +340,37 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
          return false
      }
  
@@ -82,7 +82,8 @@ index 6c1bf46..75bdc75 100644
 +    }
 +
      override fun processKeyUp(event: KeyEvent): Boolean {
-+        if (modifierLatch.anyActive() && event.keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) {
++        val comboKey = event.keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z || event.keyCode == KeyEvent.KEYCODE_SPACE
++        if (modifierLatch.anyActive() && comboKey) {
 +            val ctrl = modifierLatch.ctrlActive()
 +            val alt = modifierLatch.altActive()
 +            if (!DictDecoder.isCandidatesEmpty && !DictDecoder.isAssociate) resetToIdleState()
@@ -95,7 +96,7 @@ index 6c1bf46..75bdc75 100644
          if(event.isSystem) return processSystemKeys(event)
          else if(isFunctionKey(event.keyCode)){
              processFunctionKey(event)
-@@ -406,7 +442,30 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
+@@ -406,7 +443,30 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
      }
  
  
@@ -266,7 +267,7 @@ index bee964f..a943b15 100644
  
          val keyboardDoubleInputKey = switch(R.string.keyboard_double_input_key, "keyboard_double_input_pinyin_enable", true)
 diff --git a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
-index 23e1747..0612622 100644
+index 23e1747..aae3612 100644
 --- a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
 +++ b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
 @@ -10,6 +10,7 @@ import com.yuyan.imemodule.entity.keyboard.ToggleState
@@ -304,7 +305,7 @@ index 23e1747..0612622 100644
          val numberLineSkb = when(skbStyleMode){
              SkbStyleMode.Yuyan -> numberLine
              SkbStyleMode.Samsung -> numberLine
-@@ -307,6 +314,34 @@ class KeyboardLoaderUtil private constructor() {
+@@ -307,6 +314,36 @@ class KeyboardLoaderUtil private constructor() {
          return softKeyboard
      }
  
@@ -316,10 +317,12 @@ index 23e1747..0612622 100644
 +            InputModeSwitcher.USER_KEYCODE_ESC to "Esc",
 +            InputModeSwitcher.USER_KEYCODE_TAB to "Tab",
 +            KeyEvent.KEYCODE_DPAD_LEFT to "◀",
-+            KeyEvent.KEYCODE_DPAD_RIGHT to "▶"
++            KeyEvent.KEYCODE_DPAD_RIGHT to "▶",
++            KeyEvent.KEYCODE_DPAD_UP to "▲",
++            KeyEvent.KEYCODE_DPAD_DOWN to "▼"
 +        )
 +        return specs.map { (code, base) ->
-+            SoftKey(code = code, label = base + modifierMarker(code)).apply { widthF = 0.16f }
++            SoftKey(code = code, label = base + modifierMarker(code)).apply { widthF = 0.12f }
 +        }
 +    }
 +
@@ -340,9 +343,18 @@ index 23e1747..0612622 100644
      private fun lastRows(skbValue: Int): MutableList<SoftKey> {
          val enterToggleStates = listOf(ToggleState("去往", 2), ToggleState("搜索", 3), ToggleState("发送", 4),
 diff --git a/src/main/res/values/strings.xml b/src/main/res/values/strings.xml
-index ebe05c9..afd2220 100644
+index ebe05c9..6af7f67 100644
 --- a/src/main/res/values/strings.xml
 +++ b/src/main/res/values/strings.xml
+@@ -1,7 +1,7 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <resources>
+     <string name="ime_yuyan_name">语燕输入法</string>
+-    <string name="ime_yuyan_name_debug">语燕输入法</string>
++    <string name="ime_yuyan_name_debug">语燕输入法（测试）</string>
+     <!--设置页面-->
+     <string name="setting_ime_sdk">输入法设置</string>
+     <string name="setting_ime_input">输入设置</string>
 @@ -244,4 +244,5 @@
      <string name="user_dict_candidate_delete_message">确定删除“%1$s”吗？删除后该词将不再被自动联想。</string>
      <string name="user_dict_candidate_not_deletable">系统词库中的词无法删除</string>
