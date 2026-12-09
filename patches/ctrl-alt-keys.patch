@@ -10,8 +10,30 @@ index e3877aa..5a57413 100644
  }
  
  tasks.register('makeaar', Copy) {
+diff --git a/src/main/java/com/yuyan/imemodule/adapter/MenuAdapter.kt b/src/main/java/com/yuyan/imemodule/adapter/MenuAdapter.kt
+index c7ed643..c0764d1 100644
+--- a/src/main/java/com/yuyan/imemodule/adapter/MenuAdapter.kt
++++ b/src/main/java/com/yuyan/imemodule/adapter/MenuAdapter.kt
+@@ -33,6 +33,8 @@ class MenuAdapter (context: Context?, val data: MutableList<SkbFunItem>) : Recyc
+     }
+ 
+     var dragOverListener: DragOverListener? = null
++    /** 编辑态下判断一颗键是否已在当前列表里，默认看工具栏 */
++    var includedCheck: ((SkbMenuMode) -> Boolean)? = null
+     init {
+         val theme = ThemeManager.activeTheme
+         textColor = theme.keyTextColor
+@@ -75,7 +77,7 @@ class MenuAdapter (context: Context?, val data: MutableList<SkbFunItem>) : Recyc
+         holder.entranceIconImageView?.getDrawable()?.setTint(color)
+         if (dragOverListener != null) {
+             holder.entranceOption?.visibility = View.VISIBLE
+-            if (SkbMenuOrderManager.isInBarMenu(item.skbMenuMode)) {
++            if (includedCheck?.invoke(item.skbMenuMode) ?: SkbMenuOrderManager.isInBarMenu(item.skbMenuMode)) {
+                 holder.entranceOption?.setImageResource(R.drawable.ic_menu_minus)
+             } else {
+                 holder.entranceOption?.setImageResource(R.drawable.ic_menu_plus)
 diff --git a/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt b/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
-index 6c1bf46..bacebe4 100644
+index 6c1bf46..e2fd668 100644
 --- a/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
 +++ b/src/main/java/com/yuyan/imemodule/keyboard/InputView.kt
 @@ -6,6 +6,7 @@ import android.content.res.Configuration
@@ -96,7 +118,7 @@ index 6c1bf46..bacebe4 100644
          if(event.isSystem) return processSystemKeys(event)
          else if(isFunctionKey(event.keyCode)){
              processFunctionKey(event)
-@@ -406,7 +443,30 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
+@@ -406,7 +443,34 @@ class InputView(context: Context, private val service: ImeService) : IKeyboardVi
      }
  
  
@@ -122,6 +144,10 @@ index 6c1bf46..bacebe4 100644
 +            }
 +            InputModeSwitcher.USER_KEYCODE_TAB -> {
 +                sendPcKey(KeyEvent.KEYCODE_TAB)
++                return
++            }
++            InputModeSwitcher.USER_KEYCODE_PC_SETTINGS -> {
++                onSettingsMenuClick(SkbMenuMode.SettingsMenu)
 +                return
 +            }
 +        }
@@ -152,6 +178,21 @@ index 5e1dde4..9a42ae2 100644
          val targetLayout = layout and InputModeSwitcher.MASK_SKB_LAYOUT
          var container = keyboards[keyboardName]
          if (container is T9TextContainer && container.skbLayout != targetLayout) container = null
+diff --git a/src/main/java/com/yuyan/imemodule/keyboard/SettingsMenuClick.kt b/src/main/java/com/yuyan/imemodule/keyboard/SettingsMenuClick.kt
+index b028b12..13c1707 100644
+--- a/src/main/java/com/yuyan/imemodule/keyboard/SettingsMenuClick.kt
++++ b/src/main/java/com/yuyan/imemodule/keyboard/SettingsMenuClick.kt
+@@ -123,6 +123,10 @@ fun onSettingsMenuClick(inputView: InputView, skbMenuMode: SkbMenuMode) {
+             KeyboardManager.instance.switchKeyboard(KeyboardManager.KeyboardType.SETTINGS)
+             (KeyboardManager.instance.currentContainer as? SettingsContainer)?.showSettingsView(true)
+         }
++        SkbMenuMode.PcRowEdit -> {
++            KeyboardManager.instance.switchKeyboard(KeyboardManager.KeyboardType.SETTINGS)
++            (KeyboardManager.instance.currentContainer as? SettingsContainer)?.showPcRowView()
++        }
+         SkbMenuMode.CloseSKB -> {
+             inputView.requestHideSelf()
+         }
 diff --git a/src/main/java/com/yuyan/imemodule/keyboard/container/InputBaseContainer.kt b/src/main/java/com/yuyan/imemodule/keyboard/container/InputBaseContainer.kt
 index 4d4e291..2fcb735 100644
 --- a/src/main/java/com/yuyan/imemodule/keyboard/container/InputBaseContainer.kt
@@ -166,11 +207,149 @@ index 4d4e291..2fcb735 100644
 +        mMajorView?.invalidateKey()
 +    }
  }
+diff --git a/src/main/java/com/yuyan/imemodule/keyboard/container/SettingsContainer.kt b/src/main/java/com/yuyan/imemodule/keyboard/container/SettingsContainer.kt
+index dba637d..d5486e1 100644
+--- a/src/main/java/com/yuyan/imemodule/keyboard/container/SettingsContainer.kt
++++ b/src/main/java/com/yuyan/imemodule/keyboard/container/SettingsContainer.kt
+@@ -16,6 +16,9 @@ import com.yuyan.imemodule.database.DataBaseKT
+ import com.yuyan.imemodule.entity.SkbFunItem
+ import com.yuyan.imemodule.manager.InputModeSwitcher
+ import com.yuyan.imemodule.manager.SkbMenuOrderManager
++import com.yuyan.imemodule.manager.PcKeyRow
++import com.yuyan.imemodule.manager.PcRowOrder
++import com.yuyan.imemodule.utils.KeyboardLoaderUtil
+ import com.yuyan.imemodule.prefs.AppPrefs
+ import com.yuyan.imemodule.prefs.InputFeedbacks
+ import com.yuyan.imemodule.prefs.behavior.DoublePinyinSchemaMode
+@@ -36,9 +39,10 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+     private var mRVMenuLayout: RecyclerView? = null
+     private var mTheme: Theme? = null
+     private var settingsAdapter: MenuAdapter? = null //设置菜单网格适配器
++    private var pcAdapter: MenuAdapter? = null //PC 修饰键行编辑适配器
++    private val pcItems: MutableList<SkbFunItem> = LinkedList()
+     private var selectModeAdapter: MenuAdapter? = null //切换键盘列表适配器
+     private var itemTouchHelper: ItemTouchHelper? = null
+-    private var dragEnabled: Boolean = false
+     var currentMenuMode: SkbMenuMode = SkbMenuMode.SettingsMenu
+         private set
+     val funItems: MutableList<SkbFunItem> = LinkedList()   //键盘菜单对象
+@@ -74,6 +78,9 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+             val skbMenuMode = menuSkbFunsPreset[SkbMenuMode.decode(item.name)]
+             if(skbMenuMode != null)funItems.add(skbMenuMode)
+         }
++        if (!editMode) {
++            funItems.add(SkbFunItem(context.getString(R.string.pc_row_edit), R.drawable.ic_menu_setting, SkbMenuMode.PcRowEdit))
++        }
+         val currentAdapter = settingsAdapter
+         if (currentAdapter == null) {
+             val menuAdapter = MenuAdapter(context, funItems)
+@@ -89,6 +96,31 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+         enableDragItem(editMode)
+     }
+ 
++    /**
++     * PC 修饰键行：点加减增删，长按拖动排序
++     */
++    fun showPcRowView() {
++        currentMenuMode = SkbMenuMode.PcRowEdit
++        rebuildPcItems()
++        val adapter = pcAdapter ?: MenuAdapter(context, pcItems).also { pcAdapter = it }
++        adapter.includedCheck = { mode -> PcKeyRow.load().contains(mode) }
++        showAdapter(adapter)
++        adapter.notifyDataSetChanged()
++        enableDragItem(true)
++    }
++
++    /** 行内已选键在前并保持顺序，未选的排在后面 */
++    private fun rebuildPcItems() {
++        val included = PcKeyRow.load()
++        pcItems.clear()
++        included.mapNotNull(::pcItem).forEach(pcItems::add)
++        PcRowOrder.supported.filter { !included.contains(it) }.mapNotNull(::pcItem).forEach(pcItems::add)
++    }
++
++    private fun pcItem(mode: SkbMenuMode): SkbFunItem? = PcKeyRow.spec(mode)?.let {
++        SkbFunItem(it.label, it.iconRes, mode)
++    }
++
+     private fun onMenuItemClick(position: Int) {
+         val item = funItems.getOrNull(position) ?: return
+         InputFeedbacks.hapticFeedback(mRVMenuLayout)
+@@ -106,17 +138,32 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+      * 定制工具栏：拖拽排序 + 菜单项增删
+      */
+     fun enableDragItem(enable: Boolean) {
+-        if (dragEnabled == enable) return
+-        dragEnabled = enable
++
+         val recyclerView = mRVMenuLayout ?: return
+-        val touchHelper = ensureItemTouchHelper()
+-        touchHelper.attachToRecyclerView(if (enable) recyclerView else null)
+-        settingsAdapter?.dragOverListener = if (enable) dragOverListener else null
+-        settingsAdapter?.notifyItemRangeChanged(0, settingsAdapter?.itemCount ?: 0)
++        ensureItemTouchHelper().attachToRecyclerView(if (enable) recyclerView else null)
++        val adapter = currentAdapter() ?: return
++        adapter.dragOverListener = if (enable) dragOverListener else null
++        adapter.notifyDataSetChanged()
+     }
+ 
++    private fun currentAdapter(): MenuAdapter? =
++        if (currentMenuMode == SkbMenuMode.PcRowEdit) pcAdapter else settingsAdapter
++
++    private val activeItems: MutableList<SkbFunItem>
++        get() = if (currentMenuMode == SkbMenuMode.PcRowEdit) pcItems else funItems
++
+     private val dragOverListener = object : MenuAdapter.DragOverListener {
+         override fun onOptionClick(parent: RecyclerView.Adapter<*>?, v: SkbFunItem, position: Int) {
++            if (currentMenuMode == SkbMenuMode.PcRowEdit) {
++                val included = PcKeyRow.load().toMutableList()
++                if (!included.remove(v.skbMenuMode)) included.add(v.skbMenuMode)
++                PcKeyRow.save(included)
++                rebuildPcItems()
++                KeyboardLoaderUtil.instance.clearKeyboardMap()
++                InputFeedbacks.hapticFeedback(mRVMenuLayout)
++                pcAdapter?.notifyDataSetChanged()
++                return
++            }
+             val inBarMenu = SkbMenuOrderManager.isInBarMenu(v.skbMenuMode)
+             val changed = if (inBarMenu) {
+                 SkbMenuOrderManager.removeBarMenu(v.skbMenuMode)
+@@ -144,11 +191,11 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+                 //使用集合工具类Collections，分别把中间所有的item的位置重新交换
+                 if (fromPosition < toPosition) {
+                     for (i in fromPosition until toPosition) {
+-                        Collections.swap(funItems, i, i + 1)
++                        Collections.swap(activeItems, i, i + 1)
+                     }
+                 } else {
+                     for (i in fromPosition downTo toPosition + 1) {
+-                        Collections.swap(funItems, i, i - 1)
++                        Collections.swap(activeItems, i, i - 1)
+                     }
+                 }
+                 settingsAdapter?.notifyItemMoved(fromPosition, toPosition)
+@@ -177,7 +224,15 @@ class SettingsContainer(context: Context) : BaseContainer(context) {
+                 viewHolder.itemView.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+                 viewHolder.itemView.alpha = 1f
+                 // 松手后再落库，避免拖拽过程中主线程反复写数据库
+-                SkbMenuOrderManager.persistSettingMenus(funItems)
++                if (currentMenuMode == SkbMenuMode.PcRowEdit) {
++                    val included = PcKeyRow.load().toSet()
++                    PcKeyRow.save(PcRowOrder.orderOfIncluded(pcItems.map { it.skbMenuMode }, included))
++                    rebuildPcItems()
++                    pcAdapter?.notifyDataSetChanged()
++                    KeyboardLoaderUtil.instance.clearKeyboardMap()
++                } else {
++                    SkbMenuOrderManager.persistSettingMenus(funItems)
++                }
+             }
+         })
+         itemTouchHelper = touchHelper
 diff --git a/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt b/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
-index 5288e97..cc5a4be 100644
+index 5288e97..0191942 100644
 --- a/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
 +++ b/src/main/java/com/yuyan/imemodule/manager/InputModeSwitcher.kt
-@@ -86,6 +86,11 @@ object InputModeSwitcher {
+@@ -86,6 +86,13 @@ object InputModeSwitcher {
      const val USER_KEYCODE_PASTE = -22
      const val USER_KEYCODE_MOVE_START = -23
      const val USER_KEYCODE_MOVE_END = -24
@@ -179,6 +358,8 @@ index 5288e97..cc5a4be 100644
 +    const val USER_KEYCODE_ALT = -26
 +    const val USER_KEYCODE_ESC = -27
 +    const val USER_KEYCODE_TAB = -28
++    /** 修饰键行里的设置入口 */
++    const val USER_KEYCODE_PC_SETTINGS = -29
  
  
      /**
@@ -252,33 +433,176 @@ index 0000000..7beac2f
 +        val shared = ModifierLatch()
 +    }
 +}
+diff --git a/src/main/java/com/yuyan/imemodule/manager/PcKeyRow.kt b/src/main/java/com/yuyan/imemodule/manager/PcKeyRow.kt
+new file mode 100644
+index 0000000..8ddfe97
+--- /dev/null
++++ b/src/main/java/com/yuyan/imemodule/manager/PcKeyRow.kt
+@@ -0,0 +1,47 @@
++package com.yuyan.imemodule.manager
++
++import android.view.KeyEvent
++import com.yuyan.imemodule.R
++import com.yuyan.imemodule.prefs.AppPrefs
++import com.yuyan.imemodule.prefs.behavior.SkbMenuMode
++
++/** 修饰键行里一颗键的绑定关系 */
++data class PcKeySpec(
++    val mode: SkbMenuMode,
++    val code: Int,
++    val label: String,
++    val iconRes: Int
++)
++
++/** PC 修饰键行：可选键目录，以及从偏好读写的行顺序 */
++object PcKeyRow {
++
++    private val specs: List<PcKeySpec> = listOf(
++        PcKeySpec(SkbMenuMode.PcCtrl, InputModeSwitcher.USER_KEYCODE_CTRL, "Ctrl", R.drawable.ic_menu_keyboard),
++        PcKeySpec(SkbMenuMode.PcAlt, InputModeSwitcher.USER_KEYCODE_ALT, "Alt", R.drawable.ic_menu_keyboard),
++        PcKeySpec(SkbMenuMode.PcEsc, InputModeSwitcher.USER_KEYCODE_ESC, "Esc", R.drawable.ic_menu_close),
++        PcKeySpec(SkbMenuMode.PcTab, InputModeSwitcher.USER_KEYCODE_TAB, "Tab", R.drawable.ic_menu_keyboard),
++        PcKeySpec(SkbMenuMode.PcSlash, KeyEvent.KEYCODE_SLASH, "/", R.drawable.ic_menu_keyboard),
++        PcKeySpec(SkbMenuMode.PcDash, KeyEvent.KEYCODE_MINUS, "-", R.drawable.ic_menu_keyboard),
++        PcKeySpec(SkbMenuMode.PcUp, KeyEvent.KEYCODE_DPAD_UP, "▲", R.drawable.ic_menu_arrow_up),
++        PcKeySpec(SkbMenuMode.PcDown, KeyEvent.KEYCODE_DPAD_DOWN, "▼", R.drawable.ic_menu_arrow_down),
++        PcKeySpec(SkbMenuMode.PcLeft, KeyEvent.KEYCODE_DPAD_LEFT, "◀", R.drawable.ic_menu_back),
++        PcKeySpec(SkbMenuMode.PcRight, KeyEvent.KEYCODE_DPAD_RIGHT, "▶", R.drawable.ic_menu_done),
++        PcKeySpec(SkbMenuMode.PcEnter, KeyEvent.KEYCODE_ENTER, "Enter", R.drawable.ic_menu_done),
++        PcKeySpec(SkbMenuMode.PcSettings, InputModeSwitcher.USER_KEYCODE_PC_SETTINGS, "≡", R.drawable.ic_menu_setting)
++    )
++
++    private val byMode: Map<SkbMenuMode, PcKeySpec> = specs.associateBy { it.mode }
++
++    fun spec(mode: SkbMenuMode): PcKeySpec? = byMode[mode]
++
++    /** 当前生效的行，空列表表示整行不显示 */
++    fun load(): List<SkbMenuMode> {
++        val raw = AppPrefs.getInstance().keyboardSetting.pcRowKeys.getValue()
++        return if (raw.isBlank()) emptyList() else PcRowOrder.parse(raw)
++    }
++
++    fun save(modes: List<SkbMenuMode>) {
++        AppPrefs.getInstance().keyboardSetting.pcRowKeys.setValue(PcRowOrder.format(modes))
++    }
++}
+diff --git a/src/main/java/com/yuyan/imemodule/manager/PcRowOrder.kt b/src/main/java/com/yuyan/imemodule/manager/PcRowOrder.kt
+new file mode 100644
+index 0000000..73b9f14
+--- /dev/null
++++ b/src/main/java/com/yuyan/imemodule/manager/PcRowOrder.kt
+@@ -0,0 +1,44 @@
++package com.yuyan.imemodule.manager
++
++import com.yuyan.imemodule.prefs.behavior.SkbMenuMode
++
++/**
++ * PC 修饰键行的键序。纯逻辑，不碰 Android 类，便于单测。
++ * 存成一串逗号分隔的 SkbMenuMode 名字，顺序就是行内顺序。
++ */
++object PcRowOrder {
++
++    /** 编辑界面里可选的全部键 */
++    val supported: List<SkbMenuMode> = listOf(
++        SkbMenuMode.PcCtrl, SkbMenuMode.PcAlt, SkbMenuMode.PcEsc, SkbMenuMode.PcTab,
++        SkbMenuMode.PcSlash, SkbMenuMode.PcDash,
++        SkbMenuMode.PcUp, SkbMenuMode.PcDown, SkbMenuMode.PcLeft, SkbMenuMode.PcRight,
++        SkbMenuMode.PcEnter, SkbMenuMode.PcSettings
++    )
++
++    /** 首次安装的默认行 */
++    val default: List<SkbMenuMode> = listOf(
++        SkbMenuMode.PcCtrl, SkbMenuMode.PcAlt, SkbMenuMode.PcEsc, SkbMenuMode.PcTab,
++        SkbMenuMode.PcSlash, SkbMenuMode.PcUp, SkbMenuMode.PcDown, SkbMenuMode.PcSettings
++    )
++
++    /**
++     * 解析已保存的顺序。未知名字、重复项丢弃，空串得到空列表。
++     * 空列表表示整行不显示。
++     */
++    fun parse(raw: String): List<SkbMenuMode> = raw.split(',')
++        .mapNotNull { token ->
++            val name = token.trim()
++            if (name.isEmpty()) null else runCatching { SkbMenuMode.valueOf(name) }.getOrNull()
++        }
++        .filter { supported.contains(it) }
++        .distinct()
++
++    fun format(modes: List<SkbMenuMode>): String = modes.joinToString(",") { it.name }
++
++    /**
++     * 拖动结束后取行内顺序。列表中混着未选中的键，只保留已选中的相对顺序。
++     */
++    fun orderOfIncluded(items: List<SkbMenuMode>, included: Set<SkbMenuMode>): List<SkbMenuMode> =
++        items.filter { included.contains(it) }.distinct()
++}
 diff --git a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
-index bee964f..a943b15 100644
+index bee964f..99c387a 100644
 --- a/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
 +++ b/src/main/java/com/yuyan/imemodule/prefs/AppPrefs.kt
-@@ -152,6 +152,9 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
+@@ -10,6 +10,7 @@ import com.yuyan.imemodule.R
+ import com.yuyan.imemodule.application.Launcher
+ import com.yuyan.imemodule.application.CustomConstant
+ import com.yuyan.imemodule.manager.InputModeSwitcher
++import com.yuyan.imemodule.manager.PcRowOrder
+ import com.yuyan.imemodule.prefs.behavior.ClipboardLayoutMode
+ import com.yuyan.imemodule.prefs.behavior.DoublePinyinSchemaMode
+ import com.yuyan.imemodule.prefs.behavior.FullDisplayCenterMode
+@@ -152,6 +153,12 @@ class AppPrefs(private val sharedPreferences: SharedPreferences) {
  
          val abcNumberLine = switch(R.string.engish_full_keyboard, "keyboard_abc_number_line_enable", false)
  
 +        /** 英文键盘顶部加一排 Ctrl/Alt/Esc/Tab/方向键，给终端类 App 用 */
 +        val pcModifierRow = switch(R.string.pc_modifier_row, "pc_modifier_row_enable", false)
 +
++        /** 修饰键行的键序，空串表示整行不显示 */
++        val pcRowKeys = string("pc_row_keys", PcRowOrder.format(PcRowOrder.default))
++
          val lx17WithLeftPrefix = switch(R.string.lx17_with_left_prefix, "lx17_with_left_prefix_enable", true)
  
          val keyboardDoubleInputKey = switch(R.string.keyboard_double_input_key, "keyboard_double_input_pinyin_enable", true)
+diff --git a/src/main/java/com/yuyan/imemodule/prefs/behavior/SkbMenuMode.kt b/src/main/java/com/yuyan/imemodule/prefs/behavior/SkbMenuMode.kt
+index da54b67..ea07303 100644
+--- a/src/main/java/com/yuyan/imemodule/prefs/behavior/SkbMenuMode.kt
++++ b/src/main/java/com/yuyan/imemodule/prefs/behavior/SkbMenuMode.kt
+@@ -35,7 +35,22 @@ enum class SkbMenuMode {
+     Emojicon,
+     Emoticon,
+     LockClipBoard,
+-    TextEdit;
++    TextEdit,
++    /** PC 修饰键行里可选的键 */
++    PcCtrl,
++    PcAlt,
++    PcEsc,
++    PcTab,
++    PcSlash,
++    PcDash,
++    PcUp,
++    PcDown,
++    PcLeft,
++    PcRight,
++    PcEnter,
++    PcSettings,
++    /** 打开 PC 修饰键行的编辑界面 */
++    PcRowEdit;
+ 
+     companion object : ManagedPreference.StringLikeCodec<SkbMenuMode> {
+         override fun decode(raw: String): SkbMenuMode =
 diff --git a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
-index 23e1747..aae3612 100644
+index 23e1747..2c927b7 100644
 --- a/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
 +++ b/src/main/java/com/yuyan/imemodule/utils/KeyboardLoaderUtil.kt
-@@ -10,6 +10,7 @@ import com.yuyan.imemodule.entity.keyboard.ToggleState
+@@ -10,6 +10,8 @@ import com.yuyan.imemodule.entity.keyboard.ToggleState
  import com.yuyan.imemodule.keyboard.KeyPreset
  import com.yuyan.imemodule.keyboard.KeyboardData
  import com.yuyan.imemodule.manager.InputModeSwitcher
 +import com.yuyan.imemodule.manager.ModifierLatch
++import com.yuyan.imemodule.manager.PcKeyRow
  import com.yuyan.imemodule.prefs.AppPrefs
  import com.yuyan.imemodule.prefs.behavior.DoublePinyinSchemaMode
  import com.yuyan.imemodule.singleton.EnvironmentSingleton
-@@ -52,6 +53,7 @@ class KeyboardLoaderUtil private constructor() {
+@@ -52,6 +54,7 @@ class KeyboardLoaderUtil private constructor() {
          val softKeyboard: SoftKeyboard?
          numberLine = AppPrefs.getInstance().keyboardSetting.abcNumberLine.getValue()
          val rows: MutableList<List<SoftKey>> = LinkedList()
@@ -286,18 +610,21 @@ index 23e1747..aae3612 100644
          if (numberLine) {
              val qwertyKeys = createNumberLineKeys(arrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0))
              rows.add(qwertyKeys.asList())
-@@ -147,6 +149,10 @@ class KeyboardLoaderUtil private constructor() {
+@@ -147,6 +150,13 @@ class KeyboardLoaderUtil private constructor() {
                  rows.add(keyBeans)
              }
              InputModeSwitcher.MASK_SKB_LAYOUT_QWERTY_ABC -> {// 4000 英文全键
 +                if (AppPrefs.getInstance().keyboardSetting.pcModifierRow.getValue()) {
-+                    rows.add(createModifierKeys())
-+                    modifierRowAdded = true
++                    val pcKeys = createModifierKeys()
++                    if (pcKeys.isNotEmpty()) {
++                        rows.add(pcKeys)
++                        modifierRowAdded = true
++                    }
 +                }
                  var keyBeans: MutableList<SoftKey> = LinkedList()
                  val keys = KeyboardData.layoutQwertyEn[skbStyleMode]!!
                  var qwertyKeys = createQwertyKeys(keys[0])
-@@ -297,6 +303,7 @@ class KeyboardLoaderUtil private constructor() {
+@@ -297,6 +307,7 @@ class KeyboardLoaderUtil private constructor() {
                  rows.add(keyBeans)
              }
          }
@@ -305,24 +632,18 @@ index 23e1747..aae3612 100644
          val numberLineSkb = when(skbStyleMode){
              SkbStyleMode.Yuyan -> numberLine
              SkbStyleMode.Samsung -> numberLine
-@@ -307,6 +314,36 @@ class KeyboardLoaderUtil private constructor() {
+@@ -307,6 +318,30 @@ class KeyboardLoaderUtil private constructor() {
          return softKeyboard
      }
  
-+    /** 英文键盘顶部的 PC 修饰键行 */
++    /** 英文键盘顶部的 PC 修饰键行，顺序来自用户设置 */
 +    private fun createModifierKeys(): List<SoftKey> {
-+        val specs = listOf(
-+            InputModeSwitcher.USER_KEYCODE_CTRL to "Ctrl",
-+            InputModeSwitcher.USER_KEYCODE_ALT to "Alt",
-+            InputModeSwitcher.USER_KEYCODE_ESC to "Esc",
-+            InputModeSwitcher.USER_KEYCODE_TAB to "Tab",
-+            KeyEvent.KEYCODE_DPAD_LEFT to "◀",
-+            KeyEvent.KEYCODE_DPAD_RIGHT to "▶",
-+            KeyEvent.KEYCODE_DPAD_UP to "▲",
-+            KeyEvent.KEYCODE_DPAD_DOWN to "▼"
-+        )
-+        return specs.map { (code, base) ->
-+            SoftKey(code = code, label = base + modifierMarker(code)).apply { widthF = 0.12f }
++        val modes = PcKeyRow.load()
++        if (modes.isEmpty()) return emptyList()
++        val width = (1f - 0.005f * (modes.size + 1)) / modes.size
++        return modes.mapNotNull { mode ->
++            val spec = PcKeyRow.spec(mode) ?: return@mapNotNull null
++            SoftKey(code = spec.code, label = spec.label + modifierMarker(spec.code)).apply { widthF = width }
 +        }
 +    }
 +
@@ -342,8 +663,20 @@ index 23e1747..aae3612 100644
      // 键盘最后一行（各键盘统一，数字键盘稍微不同）
      private fun lastRows(skbValue: Int): MutableList<SoftKey> {
          val enterToggleStates = listOf(ToggleState("去往", 2), ToggleState("搜索", 3), ToggleState("发送", 4),
+diff --git a/src/main/java/com/yuyan/imemodule/view/CandidatesBar.kt b/src/main/java/com/yuyan/imemodule/view/CandidatesBar.kt
+index 3b5d723..972395f 100644
+--- a/src/main/java/com/yuyan/imemodule/view/CandidatesBar.kt
++++ b/src/main/java/com/yuyan/imemodule/view/CandidatesBar.kt
+@@ -321,6 +321,7 @@ class CandidatesBar(context: Context?, attrs: AttributeSet?) : RelativeLayout(co
+             is SettingsContainer -> when (container.currentMenuMode) {
+                 SkbMenuMode.SwitchKeyboard -> context.getString(R.string.change_keyboard)
+                 SkbMenuMode.Custom -> context.getString(R.string.skb_item_custom)
++                SkbMenuMode.PcRowEdit -> context.getString(R.string.pc_row_edit)
+                 else -> null
+             }
+             is BaseContainer -> if (container.isAdjustingKeyboardHeight) context.getString(R.string.setting_ime_keyboard_height) else null
 diff --git a/src/main/res/values/strings.xml b/src/main/res/values/strings.xml
-index ebe05c9..6af7f67 100644
+index ebe05c9..062d61c 100644
 --- a/src/main/res/values/strings.xml
 +++ b/src/main/res/values/strings.xml
 @@ -1,7 +1,7 @@
@@ -355,11 +688,12 @@ index ebe05c9..6af7f67 100644
      <!--设置页面-->
      <string name="setting_ime_sdk">输入法设置</string>
      <string name="setting_ime_input">输入设置</string>
-@@ -244,4 +244,5 @@
+@@ -244,4 +244,6 @@
      <string name="user_dict_candidate_delete_message">确定删除“%1$s”吗？删除后该词将不再被自动联想。</string>
      <string name="user_dict_candidate_not_deletable">系统词库中的词无法删除</string>
      <string name="user_dict_candidate_deleted">已删除</string>
 +    <string name="pc_modifier_row">PC 修饰键行</string>
++    <string name="pc_row_edit">PC 行按键</string>
  </resources>
 diff --git a/src/test/java/com/yuyan/imemodule/manager/ModifierLatchTest.kt b/src/test/java/com/yuyan/imemodule/manager/ModifierLatchTest.kt
 new file mode 100644
@@ -468,5 +802,61 @@ index 0000000..31d6f88
 +
 +        latch.onTap(ctrl, 100)
 +        assertEquals("●", latch.marker(ctrl))
++    }
++}
+diff --git a/src/test/java/com/yuyan/imemodule/manager/PcRowOrderTest.kt b/src/test/java/com/yuyan/imemodule/manager/PcRowOrderTest.kt
+new file mode 100644
+index 0000000..60e40c6
+--- /dev/null
++++ b/src/test/java/com/yuyan/imemodule/manager/PcRowOrderTest.kt
+@@ -0,0 +1,50 @@
++package com.yuyan.imemodule.manager
++
++import com.yuyan.imemodule.prefs.behavior.SkbMenuMode
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PcRowOrderTest {
++
++    @Test
++    fun `default row parses back to the same eight keys`() {
++        val parsed = PcRowOrder.parse(PcRowOrder.format(PcRowOrder.default))
++
++        assertEquals(PcRowOrder.default, parsed)
++        assertEquals(8, parsed.size)
++    }
++
++    @Test
++    fun `empty string means no row`() {
++        assertTrue(PcRowOrder.parse("").isEmpty())
++        assertTrue(PcRowOrder.parse("   ").isEmpty())
++    }
++
++    @Test
++    fun `unknown and duplicate entries are dropped`() {
++        val parsed = PcRowOrder.parse("PcCtrl,Nope,PcCtrl,PcSlash,")
++
++        assertEquals(listOf(SkbMenuMode.PcCtrl, SkbMenuMode.PcSlash), parsed)
++    }
++
++    @Test
++    fun `order survives a round trip`() {
++        val order = listOf(SkbMenuMode.PcSlash, SkbMenuMode.PcCtrl, SkbMenuMode.PcDown)
++
++        assertEquals(order, PcRowOrder.parse(PcRowOrder.format(order)))
++    }
++
++    @Test
++    fun `drag order keeps only the included keys in list order`() {
++        val dragged = listOf(
++            SkbMenuMode.PcSlash, SkbMenuMode.PcDash, SkbMenuMode.PcCtrl, SkbMenuMode.PcSettings
++        )
++        val included = setOf(SkbMenuMode.PcCtrl, SkbMenuMode.PcSlash, SkbMenuMode.PcSettings)
++
++        assertEquals(
++            listOf(SkbMenuMode.PcSlash, SkbMenuMode.PcCtrl, SkbMenuMode.PcSettings),
++            PcRowOrder.orderOfIncluded(dragged, included)
++        )
 +    }
 +}
