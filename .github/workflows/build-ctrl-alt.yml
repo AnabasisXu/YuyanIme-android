@@ -1,15 +1,24 @@
 name: build-ctrl-alt
 
-# 触发：分支推送或手动
+# 触发：master 推送或手动
 on:
   push:
-    branches: [ ctrl-alt-keys ]
+    branches: [ master ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
+    # app/build.gradle 的 release signingConfig 在无 keystore 时会对 null 调 file() 直接崩，
+    # 所以 CI 里现生成一个测试用 keystore，debug 包用它签名。
+    env:
+      RELEASE_STORE_FILE: keystore/release.jks
+      RELEASE_STORE_PASSWORD: android
+      RELEASE_KEY_ALIAS: yuyan
+      RELEASE_KEY_PASSWORD: android
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -22,6 +31,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
+
+      - name: Generate test keystore
+        run: |
+          mkdir -p keystore
+          keytool -genkeypair -v -keystore keystore/release.jks \
+            -storepass android -keypass android -alias yuyan \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=yuyan-patch"
 
       - name: Unit tests
         run: |
@@ -37,3 +54,14 @@ jobs:
           name: yuyan-ctrl-alt
           path: app/build/outputs/apk/offline/debug/*.apk
           if-no-files-found: error
+
+      # 产物走 release 资产，方便从国内用 ghfast 代理下载
+      - name: Publish test APK as release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete metro-test --yes || true
+          gh release create metro-test \
+            app/build/outputs/apk/offline/debug/*.apk \
+            --title "metroInput test" \
+            --notes "physical keyboard lag fix test build"
